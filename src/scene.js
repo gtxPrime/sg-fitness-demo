@@ -4,7 +4,8 @@ import * as THREE from 'three';
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
-const easeOut = t => 1 - Math.pow(1 - t, 3);
+const easeOut = t => 1 - Math.pow(1 - t, 2.4);
+const smooth = t => t * t * (3 - 2 * t);
 
 function environment(renderer) {
   const room = new THREE.Scene();
@@ -146,17 +147,18 @@ export function createScene(canvas) {
   const lift = new THREE.Group();
   const bar = new THREE.Mesh(unitCyl, grip);
   lift.add(bar);
+  // Each head is a list of parts in the order they slide off: nut, then plates from the outside in.
   const heads = [-1, 1].map(side => {
-    const g = new THREE.Group();
+    const g = new THREE.Group(), parts = [];
     [[0.74, 0.24, 0.62], [0.74, 0.24, 0.88], [0.6, 0.2, 1.12]].forEach(([R, T, x]) => {
-      const p = plate(R, T, '20 KG'); p.position.x = side * x; g.add(p);
+      const p = plate(R, T, '20 KG'); p.position.x = side * x; g.add(p); parts.unshift({ o: p, x });
     });
     const nut = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.14, 6), gold);
-    nut.rotation.z = Math.PI / 2; nut.position.x = side * 1.29; g.add(nut);
+    nut.rotation.z = Math.PI / 2; nut.position.x = side * 1.29; g.add(nut); parts.unshift({ o: nut, x: 1.29 });
     const collar = new THREE.Mesh(unitCyl, chrome);
     collar.scale.set(0.08, 0.2, 0.2); collar.position.x = side * 0.46; g.add(collar);
     lift.add(g);
-    return { g, side };
+    return { g, side, parts, collar };
   });
   const sleeves = [-1, 1].map(side => {
     const g = new THREE.Group();
@@ -173,12 +175,22 @@ export function createScene(canvas) {
   });
 
   function setBar(ext, load) {
-    const half = lerp(1.24, 1.62, ext), r = lerp(0.105, 0.062, ext);
-    bar.scale.set(half * 2, r, r);
+    // First the bar grows out from inside the heads and carries them apart, then they slide off its ends.
+    const grow = smooth(clamp(ext / 0.62)), off = clamp((ext - 0.4) / 0.6);
+    const r = lerp(0.105, 0.062, grow);
+    bar.scale.set(lerp(0.49, 1.62, grow) * 2, r, r);
     knurl.repeat.set(10, 26);
-    heads.forEach(({ g, side }) => { g.position.x = side * Math.pow(ext, 1.6) * 9; g.rotation.x = ext * 5; g.visible = ext < 0.99; });
-    const s = clamp((ext - 0.25) / 0.6);
-    sleeves.forEach(({ g, side }) => { g.visible = s > 0.01; g.position.x = side * 1.6; g.scale.set(Math.max(s, 0.01), 1, 1); });
+    heads.forEach(({ g, side, parts, collar }) => {
+      g.position.x = side * grow * 1.16;
+      const c = lerp(0.2, 0.165, grow); collar.scale.set(0.08, c, c);
+      parts.forEach(({ o, x }, i) => {
+        const t = clamp((off - i * 0.14) / 0.58), go = Math.pow(t, 2.1) * 7;
+        o.visible = t < 1;
+        o.position.x = side * (x + go);
+        o.rotation.x = go * 0.9;
+      });
+    });
+    sleeves.forEach(({ g, side }) => { g.position.x = side * lerp(0.47, 1.6, grow); g.scale.x = lerp(0.66, 1, grow); });
     pairs.forEach((pair, i) => {
       const t = clamp(load - i), e = easeOut(t);
       pair.forEach(({ g, side, rest }) => {
@@ -236,7 +248,8 @@ export function createScene(canvas) {
   halo.map.colorSpace = THREE.SRGBColorSpace;
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), halo);
   glow.position.z = -0.6; glow.renderOrder = -1; ring.add(glow);
-  const lamp = new THREE.PointLight('#ff8a1e', 0, 0, 1.2); lamp.position.z = 0.35; ring.add(lamp);
+  const lamp = new THREE.PointLight('#ff8a1e', 0, 0, 1.2); scene.add(lamp);
+  // The lamp stays in the scene for good: hiding a light makes three.js rebuild every material mid-scroll.
 
   const objects = { lift, bell, disk, ring };
   Object.values(objects).forEach(o => { o.rotation.order = 'ZYX'; scene.add(o); });
@@ -260,12 +273,23 @@ export function createScene(canvas) {
     obj.scale.setScalar(p.s * fit);
   }
 
+  // Draw everything once, off to the side of time, so nothing has to load halfway through a scroll.
+  function warm() {
+    const was = [];
+    scene.traverse(o => { was.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
+    renderer.render(scene, camera);
+    was.forEach(([o, v, f]) => { o.visible = v; o.frustumCulled = f; });
+    renderer.clear();
+  }
+  warm();
+
   return {
     resize,
     render(poses) {
       place(lift, poses.lift); setBar(clamp(poses.lift.ext), poses.lift.load);
       place(bell, poses.bell); place(disk, poses.disk); place(ring, poses.ring);
       tube.opacity = skin.opacity = halo.opacity = poses.ring.o;
+      lamp.position.set(ring.position.x, ring.position.y, 0.35 * ring.scale.z);
       lamp.intensity = ring.visible ? poses.ring.o * 22 : 0;
       renderer.render(scene, camera);
     }
