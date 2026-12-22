@@ -1,1 +1,0 @@
-SG Fitness static demo. Publish from main / root with GitHub Pages.

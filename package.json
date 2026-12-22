@@ -1,0 +1,16 @@
+{
+  "name": "sg-fitness-gym",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "esbuild src/site.js --bundle --minify --format=iife --outfile=js/site.js",
+    "dev": "esbuild src/site.js --bundle --format=iife --outfile=js/site.js --servedir=. --serve=4173"
+  },
+  "dependencies": {
+    "@fontsource-variable/anybody": "^5.3.1",
+    "@fontsource-variable/hanken-grotesk": "^5.3.1",
+    "@fontsource/khand": "^5.3.1",
+    "esbuild": "^0.28.2",
+    "three": "^0.188.0"
+  }
+}
